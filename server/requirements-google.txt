@@ -1,0 +1,1 @@
+gassist-text==0.1.0

@@ -1,0 +1,147 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'Optional unused build number; otherwise increments from the tracked build'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luma-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Build and upload an internal iPhone beta
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - name: Check required Apple credentials
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          required = ['APP_STORE_CONNECT_KEY_ID', 'APP_STORE_CONNECT_ISSUER_ID', 'APP_STORE_CONNECT_PRIVATE_KEY']
+          missing = [name for name in required if not os.environ.get(name, '').strip()]
+          if missing:
+              raise SystemExit('Configure these encrypted repository secrets before running TestFlight: ' + ', '.join(missing))
+          PY
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and test
+        run: |
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            brew install librsvg
+          fi
+          npm ci --no-audit --no-fund
+          npx vitest run --maxWorkers=2
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          swift test --package-path ios/WidgetSupport
+
+      - name: Set a beta build number and prepare the interface
+        env:
+          LUMA_BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const project = 'ios/App/App.xcodeproj/project.pbxproj';
+          const source = await readFile(project, 'utf8');
+          const tracked = [...source.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map(match => Number(match[1]));
+          if (!tracked.length) throw new Error('The native build number is missing.');
+          const baseline = Math.max(...tracked);
+          const candidate = process.env.LUMA_BUILD_NUMBER_OVERRIDE?.trim() || String(baseline + Number(process.env.GITHUB_RUN_NUMBER));
+          if (!/^[1-9]\d*$/.test(candidate) || !Number.isSafeInteger(Number(candidate)) || Number(candidate) <= baseline) {
+            throw new Error('Choose an unused integer build number above the tracked native build.');
+          }
+          await writeFile(project, source.replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${candidate};`));
+          console.log(`Preparing internal beta build ${candidate}.`);
+          JS
+          npm run ios:prepare
+
+      - name: Compile the iOS archive
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Luma.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -quiet archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=''
+
+      - name: Verify the widget extension is embedded
+        run: node scripts/check-ios-archive.mjs "$RUNNER_TEMP/Luma.xcarchive"
+
+      - name: Archive with capabilities, verify signing, and upload to App Store Connect
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess, uuid
+          key_id = os.environ['APP_STORE_CONNECT_KEY_ID'].strip()
+          issuer_id = os.environ['APP_STORE_CONNECT_ISSUER_ID'].strip()
+          uuid.UUID(issuer_id)
+          private_key = os.environ['APP_STORE_CONNECT_PRIVATE_KEY'].strip() + '\n'
+          if not private_key.startswith('-----BEGIN PRIVATE KEY-----\n') or not private_key.endswith('-----END PRIVATE KEY-----\n'):
+              raise SystemExit('The Apple private key must be the downloaded .p8 key in PEM format.')
+          key_path = Path(os.environ['RUNNER_TEMP']) / 'Luma-AppStoreConnect.p8'
+          descriptor = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          try:
+              with os.fdopen(descriptor, 'w') as key_file:
+                  key_file.write(private_key)
+              authentication = [
+                  '-allowProvisioningUpdates',
+                  '-authenticationKeyPath', str(key_path),
+                  '-authenticationKeyID', key_id,
+                  '-authenticationKeyIssuerID', issuer_id,
+              ]
+              child_env = dict(os.environ)
+              child_env.pop('APP_STORE_CONNECT_PRIVATE_KEY', None)
+              signed_archive = Path(os.environ['RUNNER_TEMP']) / 'Luma-signed.xcarchive'
+              # A signed archive preserves Keychain and restricted network
+              # capabilities. Never export the unsigned compilation artifact
+              # directly to upload: Xcode may silently omit its entitlements.
+              subprocess.run([
+                  'xcodebuild', '-project', 'ios/App/App.xcodeproj',
+                  '-scheme', 'App', '-configuration', 'Release',
+                  '-destination', 'generic/platform=iOS',
+                  '-archivePath', str(signed_archive),
+                  '-derivedDataPath', str(Path(os.environ['RUNNER_TEMP']) / 'DerivedData'),
+                  '-quiet', 'archive', *authentication,
+              ], env=child_env, check=True)
+              child_env['LUMA_APPLE_KEY_PATH'] = str(key_path)
+              result = subprocess.run(['node', 'scripts/upload-ios.mjs', str(signed_archive)], env=child_env)
+          finally:
+              key_path.unlink(missing_ok=True)
+          raise SystemExit(result.returncode)
+          PY

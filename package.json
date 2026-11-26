@@ -1,0 +1,45 @@
+{
+  "name": "luma-lights",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build && node scripts/build-offline.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "vitest run && python3 -m unittest discover -s tests -p 'test_*.py'",
+    "test:native": "node scripts/check-direct-lights.mjs",
+    "icons:build": "node scripts/build-icons.mjs",
+    "ios:add": "cap add ios",
+    "ios:sync": "npm run icons:build && node scripts/write-ios-build-info.mjs && npm run build && cap sync ios",
+    "ios:prepare": "npm run ios:sync && npm run ios:check",
+    "ios:check": "node scripts/check-ios.mjs",
+    "ios:signing:check": "node scripts/check-ios-signing.mjs",
+    "ios:upload": "node scripts/upload-ios.mjs",
+    "ios:run": "npm run ios:prepare && cap run ios",
+    "ios:open": "cap open ios",
+    "start:local": "node server/bridge.mjs",
+    "update:macos": "node scripts/update-macos-service.mjs",
+    "setup:linux": "node scripts/setup-linux-service.mjs",
+    "import:bulbs": "node scripts/import-bulbs.mjs",
+    "setup:tuya": "node scripts/setup-tuya.mjs",
+    "setup:google": "node scripts/setup-google.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/ios": "^8.0.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^29.1.1",
+    "typescript": "~5.7.3",
+    "vite": "^6.0.5",
+    "vitest": "^4.1.12"
+  }
+}

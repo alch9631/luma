@@ -1,0 +1,166 @@
+name: iOS Cloud Check
+
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - '.github/workflows/**'
+      - 'src/**'
+      - 'public/**'
+      - 'ios/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - '*.json'
+      - '*.ts'
+      - 'index.html'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Mac runner pool (select an alternate pool if capacity is constrained)'
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-26
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-cloud-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  archive:
+    name: Test and compile on a cloud Mac
+    # The arm64 pool previously failed before assigning a runner. Intel still
+    # cross-compiles the arm64 iPhone archive with the same Xcode toolchain.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - name: Select Xcode 26 on the alternate macOS 15 pool
+        if: inputs.runner == 'macos-15-intel'
+        run: |
+          test -d /Applications/Xcode_26.3.app/Contents/Developer
+          echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        run: |
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            brew install librsvg
+          fi
+          npm ci --no-audit --no-fund
+          python3 -m pip install --target "$RUNNER_TEMP/luma-tinytuya" 'tinytuya==1.20.0'
+
+      - name: Run automated tests
+        run: |
+          npx vitest run --maxWorkers=2
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          swift test --package-path ios/WidgetSupport
+
+      - name: Verify native Tuya TCP sessions against an independent peer
+        env:
+          LUMA_TINYTUYA_PYTHON: python3
+          PYTHONPATH: ${{ runner.temp }}/luma-tinytuya
+        run: npm run test:native
+
+      - name: Verify the iPhone interface in WebKit
+        run: |
+          npx --yes --package @playwright/cli@0.1.23 playwright-cli install-browser webkit
+          mkdir -p output/playwright
+          npm run dev -- --host 127.0.0.1 --port 5184 > "$RUNNER_TEMP/Luma-preview.log" 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --silent --fail http://127.0.0.1:5184/ >/dev/null; then break; fi
+            sleep 1
+          done
+          npx --yes --package @playwright/cli@0.1.23 playwright-cli --session luma-ci open http://127.0.0.1:5184/ --browser webkit --device 'iPhone 15'
+          npx --yes --package @playwright/cli@0.1.23 playwright-cli --session luma-ci run-code --filename scripts/check-home-layout.js
+          npx --yes --package @playwright/cli@0.1.23 playwright-cli --session luma-ci close
+
+      - name: Save iPhone interface screenshots
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Luma-iPhone-interface-${{ github.sha }}
+          path: output/playwright/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Prepare and verify the bundled iOS interface
+        run: npm run ios:prepare
+
+      - name: Compile the iOS archive
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Luma.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/Luma-archive.xcresult" \
+            -quiet \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            2>&1 | tee "$RUNNER_TEMP/Luma-build.log"
+
+      - name: Verify the widget extension is embedded
+        run: node scripts/check-ios-archive.mjs "$RUNNER_TEMP/Luma.xcarchive"
+
+      - name: Package the verification archive
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/Luma.xcarchive" "$RUNNER_TEMP/Luma-unsigned.xcarchive.zip"
+
+      - name: Save the verification archive and source identity
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Luma-unsigned-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/Luma-unsigned.xcarchive.zip
+            dist/ios-build.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Save Xcode diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Luma-build-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/Luma-build.log
+            ${{ runner.temp }}/Luma-archive.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Explain the artifact
+        run: |
+          {
+            echo '### Luma cloud compilation'
+            echo 'Automated tests, interface preparation, and the native archive ran on a GitHub-hosted Mac.'
+            echo 'The archive is unsigned and verifies compilation. TestFlight delivery requires a separate signed distribution build.'
+            echo "Source commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"

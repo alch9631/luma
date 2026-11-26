@@ -1,0 +1,11 @@
+import { readFile } from 'node:fs/promises';
+const file = process.argv[2];
+if (!file) throw new Error('Usage: npm run import:bulbs -- /path/to/bulbs.json');
+const source = await readFile(file);
+if (source.length > 256 * 1024) throw new Error('The inventory file must be smaller than 256 KiB.');
+const inventory = JSON.parse(source.toString());
+const origin = `http://127.0.0.1:${Number(process.env.LUMA_PORT || 5174)}`;
+const response = await fetch(`${origin}/api/local/inventory`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(inventory) });
+const data = await response.json();
+if (!response.ok) throw new Error(data.error || 'Could not import bulb inventory.');
+console.log(JSON.stringify({ importedLights: data.importedLights, importedPending: data.importedPending, skipped: data.skipped, connectedLights: data.lights.filter(light => light.available).length, pendingDevices: data.pendingDevices.length }));

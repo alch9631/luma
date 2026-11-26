@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-30T17:27:34.723429+00:00",
+  "title": "Design System: Luma",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "dialog",
+        "value": "0 18px 80px #00000099",
+        "purpose": "Separate the focused dialog from the page."
+      },
+      {
+        "name": "notification",
+        "value": "0 6px 24px #00000066",
+        "purpose": "Transient action feedback."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-state",
+        "value": "150ms ease-out",
+        "purpose": "Hover and focus state changes."
+      },
+      {
+        "name": "switch-state",
+        "value": "180ms ease-out",
+        "purpose": "Switch track and thumb state changes."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "600px"
+      },
+      {
+        "name": "tablet",
+        "value": "800px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary form actions.",
+      "html": "<button class=\"ds-primary\">Save scene</button>",
+      "css": ".ds-primary{background:var(--ink);color:var(--on-solid);border:0;border-radius:8px;min-height:44px;padding:10px 15px;font:500 13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;cursor:pointer;transition:background-color 150ms ease-out}.ds-primary:hover{background:#c4d4b5}.ds-primary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "Secondary button",
+      "kind": "button",
+      "description": "Supporting actions.",
+      "html": "<button class=\"ds-secondary\">All off</button>",
+      "css": ".ds-secondary{background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:10px 15px;font:500 13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;cursor:pointer;transition:background-color 150ms ease-out}.ds-secondary:hover{background:var(--soft)}.ds-secondary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "Text input",
+      "kind": "input",
+      "description": "Readable input without phone zoom.",
+      "html": "<label class=\"ds-label\">Scene name<input class=\"ds-input\" placeholder=\"Sunday morning\"></label>",
+      "css": ".ds-label{display:flex;flex-direction:column;gap:8px;font:500 13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:var(--ink)}.ds-input{width:100%;height:46px;padding:10px 12px;border:1px solid var(--control-line);border-radius:8px;background:var(--surface);color:var(--ink);font:16px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}.ds-input::placeholder{color:var(--muted);opacity:1}.ds-input:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "Plain destinations with a stronger current label.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Example\"><button aria-current=\"page\">Home</button><button>Rooms</button><button>Scenes</button></nav>",
+      "css": ".ds-nav{display:flex;gap:4px}.ds-nav button{border:0;background:none;border-radius:8px;min-height:44px;padding:10px 14px;color:var(--muted);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;cursor:pointer}.ds-nav button[aria-current]{color:var(--ink);font-weight:600}.ds-nav button:hover{background:var(--soft)}.ds-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "Room filter",
+      "kind": "chip",
+      "description": "Room name and the number of lights in the current list.",
+      "html": "<button class=\"ds-room\" aria-pressed=\"true\">Living room <span>3</span></button>",
+      "css": ".ds-room{display:flex;gap:8px;align-items:center;min-height:44px;padding:9px 13px;border:0;border-radius:8px;background:none;color:var(--muted);font:12px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;cursor:pointer}.ds-room[aria-pressed=true]{color:var(--ink);background:var(--soft);font-weight:500}.ds-room:hover{background:var(--soft)}.ds-room span{font-size:11px}.ds-room:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    }
+  ],
+  "narrative": {
+    "overview": "Luma keeps the interface as minimal as possible. Everyday light controls lead; connection setup is disclosed when needed. Use one system font, dark charcoal surfaces, muted sage state indicators, and plain labels.",
+    "dos": [
+      "Do put light controls before scenes and setup.",
+      "Do keep every navigation destination available on phones.",
+      "Do preserve connection, loading, unavailable, empty, and error states."
+    ],
+    "donts": [
+      "Don't add decorative heroes, slogans, external fonts, or gradients unrelated to a control.",
+      "Don't hide essential controls behind unlabeled icons."
+    ]
+  }
+}
